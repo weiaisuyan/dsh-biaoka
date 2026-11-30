@@ -1,0 +1,8 @@
+# dsh-biaoka bundle patch.
+#
+# Installed through the official CLI:
+#   dsh plugin --profile desktop add file:<path-to-this-directory>
+# The profile boot merges this patch (a single insert of the host plugin row).
+- insert:
+    - id: biaoka
+      name: 'dsh-biaoka'

@@ -1,0 +1,57 @@
+{
+  "name": "dsh-biaoka",
+  "version": "0.1.0",
+  "description": "标卡：把 DSH 对话标成卡片，串成层级，并在引用时把原文交给模型。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/weiaisuyan/dsh-biaoka.git"
+  },
+  "homepage": "https://github.com/weiaisuyan/dsh-biaoka",
+  "bugs": {
+    "url": "https://github.com/weiaisuyan/dsh-biaoka/issues"
+  },
+  "author": "weiaisuyan",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "cards",
+    "notes",
+    "reference"
+  ],
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.3.0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ],
+      "platform": "web"
+    },
+    "manifestVersion": 1
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5 <0.3.0",
+    "react": "^18.2.0"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT"
+}
