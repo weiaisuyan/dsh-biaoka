@@ -49,8 +49,11 @@ npx @deepseek-ai/dsh plugin --profile desktop remove dsh-biaoka
 | 文件 | 内容 |
 | --- | --- |
 | `~/.dsh/storages/dsh-biaoka/anchors-<sessionId>.json` | 每个会话的卡片、原文快照和引用记录 |
+| `anchors-<清理后ID>-<hash8>.json` | 仅当 sessionId 含非法字符或超过 100 字时才用这种带消歧后缀的名字；常规 ID 永远沿用上面那种 |
 | `~/.dsh/storages/dsh-biaoka/settings.json` | 删除后的保留期（90 / 365 / 1095 / 0=永久） |
 | `~/.dsh/storages/dsh-biaoka/usage-backfill.json` | 历史引用补扫的完成标记 |
+
+每个存档带 `schemaVersion`。读取时按版本逐级迁移；**如果文件版本比插件新，只读不写**（接口返回"仓库来自更新版本的标卡插件"），避免旧插件把不认识的字段写丢。
 
 补扫只读取 `~/.dsh/sessions/**/session.v4.jsonl.zstd`，不会修改会话档案；只统计用户亲手发送的消息，一条消息里同一张卡出现多次只算一次。
 
@@ -60,10 +63,36 @@ npx @deepseek-ai/dsh plugin --profile desktop remove dsh-biaoka
 
 ```text
 lib/index.js   Host 插件：卡片仓库、HTTP API、发送前注入、历史补扫、存储管理
-lib/client.js  Client 插件：会话内书签、列表/详情、页签/面板/整页/悬浮条、设置
+lib/client.js  Client 插件：会话内书签、列表/详情、页签/面板/整页/悬浮条/浮窗、设置
+docs/UI-SPEC.md 七种形态的实测尺寸、色板、间距、互斥规则与自检清单（改 UI 前先看）
+test/          后端纯函数回归测试
+scripts/       install.ps1（部署+MD5 校验）/ rollback.ps1 / smoke.mjs
 ```
 
-宿主插件通过 `webServer` 暴露 `/biaoka/api/*`，客户端通过 `conversation.input`、`inputTriggers`、`slots` 接入 DSH。没有构建步骤，改完源码后把 `lib/` 同步到 DSH profile 的 `node_modules/dsh-biaoka/lib/` 并重启。
+宿主插件通过 `webServer` 暴露 `/biaoka/api/*`，客户端通过 `conversation.input`、`inputTriggers`、`slots` 接入 DSH。没有构建步骤，改完源码后跑 `pwsh -File scripts\install.ps1` 同步到 profile，再**重启 DSH**（宿主进程会缓存插件代码，整页刷新不生效）。
+
+```sh
+node --check lib/index.js && node --check lib/client.js   # 语法
+node --test test/index.test.mjs                           # 18 项回归测试
+```
+
+`node --check` 查不出"调用了没定义的函数"，所以另有一个作用域扫描器（acorn AST + 手写作用域链）专查裸标识符调用，两份文件应 0 命中——历史上正是这类问题导致过 `mergeTags is not defined` 把整个 slot 崩掉。
+
+### 客户端事件约定
+
+| 事件 | 方向 | 用途 |
+| --- | --- | --- |
+| `biaoka:panel-refresh` | 浮窗顶栏 → Panel | 刷新按钮唯一入口，新增容器沿用，不要复制按钮 |
+| `biaoka:strip-suppress` | 浮窗开/关 → StripPanel | `detail.on` 布尔；为真时条子和胶囊整体不渲染（浮窗与胶囊互斥） |
+| `biaoka:strip-close` | 任意 → StripPanel | 只收起展开条，不隐藏胶囊 |
+| `biaoka:open-card` | chip 点击 → GlobalCardOverlay | 按卡片自己的 sessionId 打开详情 |
+
+### 服务端约定
+
+- 所有 POST 必须带 `x-biaoka-client: 1` 和 `content-type: application/json`，否则 403 / 415。
+- 卡片级乐观锁：`update`/`delete` 带 `baseUpdatedAt`，版本不一致返回 409，前端自动拉最新并提示。
+- `/overview` 响应 ≥2KB 时按 `accept-encoding` 走 gzip；其余接口维持明文。
+- 错误响应只给人话文案（`error`）和错误码（`detail`），fs 路径与堆栈只写宿主 `console.error`。
 
 ## 已知边界
 
@@ -71,6 +100,10 @@ lib/client.js  Client 插件：会话内书签、列表/详情、页签/面板/�
 - 引用记录从发送时开始维护；补扫只覆盖本机现有会话档案，外部导入的会话需要重新扫描。
 - 清理的「预计释放」是按 JSON 内容字节差估算的「约」值，实际释放量以落盘后的文件大小为准。
 - DSH 仍在快速迭代，插件依赖的内部 slot / input API 可能随 DSH 版本变化。
+- **悬浮条是 overlay**：展开态会盖住对话区右侧一小块。默认收起成 51×28 胶囊，展开时贴对话区顶部、90% 不透明 + 背景模糊；要零遮挡得改宿主主面板布局，不做。
+- **浮窗与右栏页签互斥**：从右栏打开浮窗会收起页签，关掉浮窗后不自动恢复，重新点标题栏按钮即可。
+- 单条会话档案超过 64MB 时历史补扫会跳过它（记入 `skipped`），避免解压把宿主卡住。
+- 列表接口仍返回完整原文快照，因为全局搜索要搜快照正文。卡片量过 200 张时可考虑拆详情接口，届时搜索要一并改成服务端检索。
 
 ## License
 
