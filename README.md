@@ -19,7 +19,13 @@
 
 要求 DSH `>= 0.2.2-rc.5 < 0.3.0`。安装后重启 DSH。
 
-从 GitHub 安装：
+从 npm 安装（推荐，版本可控）：
+
+```sh
+npx @deepseek-ai/dsh plugin --profile desktop add dsh-biaoka@0.2.1
+```
+
+从 GitHub 安装（跟随 main，最新提交）：
 
 ```sh
 npx @deepseek-ai/dsh plugin --profile desktop add github:weiaisuyan/dsh-biaoka
