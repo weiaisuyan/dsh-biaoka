@@ -177,3 +177,60 @@ test('exportMarkdown：层级与原文引用块', () => {
   assert.ok(md.includes('  - **子卡**'))
   assert.ok(md.includes('> 父原文'))
 })
+/* ---------- 存档文件名与版本迁移 ---------- */
+
+test('fileOf：常规 sessionId 沿用老文件名，异常 ID 才加 hash 且不碰撞', () => {
+  const normal = 'session-e9aad8aa-22ba-4eb0-865f-fa14058d524a'
+  assert.ok(T.fileOf(normal).endsWith(`anchors-${normal}.json`))
+  const longA = 'session-' + 'x'.repeat(140) + '-a'
+  const longB = 'session-' + 'x'.repeat(140) + '-b'
+  const fa = T.fileOf(longA)
+  const fb = T.fileOf(longB)
+  assert.notEqual(fa, fb)
+  assert.match(path.basename(fa), /-[0-9a-f]{8}\.json$/)
+  // 同一个 ID 必须稳定
+  assert.equal(T.fileOf(longA), fa)
+})
+
+test('migrateStore：老文件补版本号，未来版本只读', () => {
+  const old = T.emptyStore('s1')
+  delete old.schemaVersion
+  const migrated = T.migrateStore(old)
+  assert.equal(migrated.schemaVersion, 1)
+
+  const future = { ...T.emptyStore('s2'), schemaVersion: 99 }
+  const kept = T.migrateStore(future)
+  assert.equal(kept.__future, true)
+  assert.throws(() => T.save('s2', kept), /newer than plugin/)
+})
+
+test('sessionFileIds：带 hash 的文件名能反查回真 sessionId', () => {
+  const longId = 'session-' + 'y'.repeat(130) + '-z'
+  const store = T.emptyStore(longId)
+  T.save(longId, store)
+  const ids = T.sessionFileIds()
+  assert.ok(ids.includes(longId), `expected ${longId} in ${JSON.stringify(ids)}`)
+})
+
+/* ---------- gzip ---------- */
+
+test('sendJsonMaybeGzip：>=2KB 且客户端支持时压缩', () => {
+  const big = { ok: true, anchors: Array.from({ length: 200 }, (_, i) => ({ anchorId: 'a_' + i, title: '标题'.repeat(10) })) }
+  function fakeRes() {
+    return {
+      headers: null,
+      body: null,
+      writeHead(code, headers) { this.status = code; this.headers = headers },
+      end(chunk) { this.body = chunk },
+    }
+  }
+  const gz = fakeRes()
+  T.sendJsonMaybeGzip({ headers: { 'accept-encoding': 'gzip, deflate, br' } }, gz, 200, big)
+  assert.equal(gz.headers['content-encoding'], 'gzip')
+  assert.ok(Buffer.isBuffer(gz.body))
+
+  const plain = fakeRes()
+  T.sendJsonMaybeGzip({ headers: {} }, plain, 200, big)
+  assert.equal(plain.headers['content-encoding'], undefined)
+  assert.ok(JSON.parse(String(plain.body)).ok)
+})
