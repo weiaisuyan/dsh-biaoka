@@ -1,4 +1,4 @@
-# 标卡插件安装脚本：备份运行版 -> 复制 -> MD5 校验 -> 提示重启
+﻿# 标卡插件安装脚本：备份运行版 -> 复制 -> MD5 校验 -> 提示重启
 # 用法: pwsh -File scripts\install.ps1 [-Profile desktop]
 param([string]$ProfileName = 'desktop')
 $ErrorActionPreference = 'Stop'

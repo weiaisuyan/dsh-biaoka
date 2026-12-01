@@ -244,3 +244,170 @@ test('sendJsonMaybeGzip：>=2KB 且客户端支持时压缩', () => {
   assert.equal(plain.headers['content-encoding'], undefined)
   assert.ok(JSON.parse(String(plain.body)).ok)
 })
+
+/* ---------- 服务总开关 ---------- */
+
+test('settings：默认开启；关闭后除 settings 外全部 503，可再开回', async () => {
+  assert.equal(T.isServiceEnabled(), true)
+  const off = await call('settings', { enabled: false })
+  assert.equal(off.code, 200)
+  assert.equal(off.payload.enabled, false)
+  assert.equal(T.isServiceEnabled(), false)
+
+  const list = await call('list', null, { method: 'GET' })
+  assert.equal(list.code, 503)
+  assert.match(list.payload.error, /已关闭/)
+  const overview = await call('overview', null, { method: 'GET' })
+  assert.equal(overview.code, 503)
+
+  // 总开关自身必须永远可用
+  const read = await call('settings', null, { method: 'GET' })
+  assert.equal(read.code, 200)
+  assert.equal(read.payload.enabled, false)
+
+  const bad = await call('settings', { enabled: 'yes' })
+  assert.equal(bad.code, 400)
+
+  const on = await call('settings', { enabled: true })
+  assert.equal(on.code, 200)
+  assert.equal(T.isServiceEnabled(), true)
+  const again = await call('list', null, { method: 'GET' })
+  assert.equal(again.code, 200)
+})
+
+/* ---------- 批量编辑与批量删除 ---------- */
+
+function batchCard(sessionId, anchorId, extra = {}) {
+  const now = new Date().toISOString()
+  return {
+    anchorId, sessionId, turn: 1, bindKind: 'assistant', range: 'reply',
+    title: anchorId, note: '', tags: [], status: 'open', parentId: null, relatedIds: [],
+    snapshot: { text: '原文', chars: 2, truncated: false },
+    createdAt: now, updatedAt: now, ...extra,
+  }
+}
+
+function seedBatch(sessionId, cards) {
+  const store = T.emptyStore(sessionId)
+  for (const card of cards) store.anchors[card.anchorId] = card
+  T.save(sessionId, store)
+  return store
+}
+
+test('bulk-update：跨会话批量改状态/标签，返回逐张计数', async () => {
+  seedBatch('bulkA', [batchCard('bulkA', 'a_b1'), batchCard('bulkA', 'a_b2')])
+  seedBatch('bulkB', [batchCard('bulkB', 'a_b3')])
+  const res = await call('bulk-update', {
+    items: [
+      { sessionId: 'bulkA', anchorId: 'a_b1' },
+      { sessionId: 'bulkA', anchorId: 'a_b2' },
+      { sessionId: 'bulkB', anchorId: 'a_b3' },
+    ],
+    patch: { status: 'done', addTags: ['项目', '项目', ' 甲 '] },
+  })
+  assert.equal(res.code, 200)
+  assert.equal(res.payload.updated, 3)
+  assert.equal(res.payload.skippedTotal, 0)
+  for (const [sessionId, id] of [['bulkA', 'a_b1'], ['bulkA', 'a_b2'], ['bulkB', 'a_b3']]) {
+    const card = T.load(sessionId).anchors[id]
+    assert.equal(card.status, 'done')
+    assert.deepEqual(card.tags, ['项目', '甲'])
+  }
+})
+
+test('bulk-update：乐观锁冲突与循环引用只跳过那一张', async () => {
+  seedBatch('bulkC', [
+    batchCard('bulkC', 'a_c1'),
+    batchCard('bulkC', 'a_c2', { parentId: 'a_c1' }),
+    batchCard('bulkC', 'a_c3', { parentId: 'a_c2' }),
+    batchCard('bulkC', 'a_c4', { updatedAt: '2026-01-01T00:00:00.000Z' }),
+  ])
+  const res = await call('bulk-update', {
+    items: [
+      { sessionId: 'bulkC', anchorId: 'a_c1' },
+      { sessionId: 'bulkC', anchorId: 'a_c2' },
+      { sessionId: 'bulkC', anchorId: 'a_c3' },
+      { sessionId: 'bulkC', anchorId: 'a_c4', baseUpdatedAt: '2000-01-01T00:00:00.000Z' },
+    ],
+    patch: { setTags: ['统一'] },
+  })
+  assert.equal(res.code, 200)
+  assert.equal(res.payload.updated, 3)
+  assert.equal(res.payload.skippedTotal, 1)
+  assert.equal(res.payload.skipped[0].anchorId, 'a_c4')
+  assert.match(res.payload.skipped[0].reason, /其它窗口/)
+
+  // a_c1 挂到 a_c3 下会形成 c1→c3→c2→c1 循环
+  const cyc = await call('bulk-update', {
+    items: [{ sessionId: 'bulkC', anchorId: 'a_c1' }],
+    patch: { parentId: 'a_c3' },
+  })
+  assert.equal(cyc.code, 200)
+  assert.equal(cyc.payload.updated, 0)
+  assert.equal(cyc.payload.skippedTotal, 1)
+  assert.match(cyc.payload.skipped[0].reason, /循环/)
+})
+
+test('bulk-update：换上级与移出上级；标签移除忽略大小写', async () => {
+  seedBatch('bulkD', [
+    batchCard('bulkD', 'a_d1'),
+    batchCard('bulkD', 'a_d2', { tags: ['Alpha', 'Beta'] }),
+  ])
+  const moved = await call('bulk-update', {
+    items: [{ sessionId: 'bulkD', anchorId: 'a_d2' }],
+    patch: { parentId: 'a_d1', removeTags: ['alpha'] },
+  })
+  assert.equal(moved.code, 200)
+  assert.equal(moved.payload.updated, 1)
+  const card = T.load('bulkD').anchors.a_d2
+  assert.equal(card.parentId, 'a_d1')
+  assert.equal(card.autoBindParent, false)
+  assert.deepEqual(card.tags, ['Beta'])
+
+  const cleared = await call('bulk-update', {
+    items: [{ sessionId: 'bulkD', anchorId: 'a_d2' }],
+    patch: { parentId: null },
+  })
+  assert.equal(cleared.payload.updated, 1)
+  assert.equal(T.load('bulkD').anchors.a_d2.parentId, null)
+})
+
+test('bulk-update：空 patch / 空 items 被拒绝', async () => {
+  const empty = await call('bulk-update', { items: [], patch: { status: 'done' } })
+  assert.equal(empty.code, 400)
+  const noField = await call('bulk-update', { items: [{ sessionId: 'bulkD', anchorId: 'a_d1' }], patch: {} })
+  assert.equal(noField.code, 400)
+  assert.match(noField.payload.error, /没有要修改/)
+})
+
+test('bulk-delete：软删除、子卡升顶层，restore 可批量撤销', async () => {
+  seedBatch('bulkE', [
+    batchCard('bulkE', 'a_e1'),
+    batchCard('bulkE', 'a_e2'),
+    batchCard('bulkE', 'a_e3', { parentId: 'a_e1' }),
+  ])
+  const res = await call('bulk-delete', {
+    items: [{ sessionId: 'bulkE', anchorId: 'a_e1' }, { sessionId: 'bulkE', anchorId: 'a_e2' }],
+  })
+  assert.equal(res.code, 200)
+  assert.equal(res.payload.removed, 2)
+  const store = T.load('bulkE')
+  assert.ok(store.anchors.a_e1.deletedAt)
+  assert.ok(store.anchors.a_e2.deletedAt)
+  assert.equal(store.anchors.a_e3.parentId, null)
+  assert.equal(T.liveCards(store).length, 1)
+
+  const undo = await call('restore', {
+    items: [{ sessionId: 'bulkE', anchorId: 'a_e1' }, { sessionId: 'bulkE', anchorId: 'a_e2' }],
+  })
+  assert.equal(undo.code, 200)
+  assert.equal(undo.payload.restored, 2)
+  assert.equal(T.liveCards(T.load('bulkE')).length, 3)
+})
+
+test('cleanTags：单个 40 字、最多 20 个、忽略大小写去重', () => {
+  const tags = T.cleanTags(['A', 'a', 'x'.repeat(60), ...Array.from({ length: 30 }, (_, i) => `t${i}`)])
+  assert.equal(tags[0], 'A')
+  assert.equal(tags[1].length, 40)
+  assert.ok(tags.length <= 20)
+})

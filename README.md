@@ -6,6 +6,8 @@
 
 ## 功能
 
+- **服务总开关**：设置里一键关闭 / 开启标卡服务。关闭后所有日常入口、列表、引用注入和后台补扫全部停止（接口只保留设置本身），卡片数据仍在本机；随时从「设置 → 标卡」开回来。
+- **列表批量编辑**：勾选多张卡片后一次改状态、标签（添加 / 移除 / 替换）和上级；跨会话也能批量改，逐张返回跳过原因。批量删除有二次确认和 12 秒撤销（软删除，仍可进回收站恢复）。
 - **标卡**：在任意 AI 回复的动作行点书签，打开「新建标卡」；标题、备注、标签、状态、上级、标记范围、原文快照都在同一个表单里。
 - **层级**：卡片可以指定上级，列表按树展开；支持手动拖动排序，跨会话卡片也能互相引用。
 - **引用 chip**：详情页「插入引用」、列表行「引用」、把卡片拖进输入框，都会插入宿主的原子引用标签；输入框里显示卡名，发送时还原成 `[[标题｜a_xxxxxxxx]]`。
@@ -58,7 +60,7 @@ npx @deepseek-ai/dsh plugin --profile desktop remove dsh-biaoka
 | --- | --- |
 | `~/.dsh/storages/dsh-biaoka/anchors-<sessionId>.json` | 每个会话的卡片、原文快照和引用记录 |
 | `anchors-<清理后ID>-<hash8>.json` | 仅当 sessionId 含非法字符或超过 100 字时才用这种带消歧后缀的名字；常规 ID 永远沿用上面那种 |
-| `~/.dsh/storages/dsh-biaoka/settings.json` | 删除后的保留期（90 / 365 / 1095 / 0=永久） |
+| `~/.dsh/storages/dsh-biaoka/settings.json` | 删除后的保留期（90 / 365 / 1095 / 0=永久）和服务总开关 `enabled` |
 | `~/.dsh/storages/dsh-biaoka/usage-backfill.json` | 历史引用补扫的完成标记 |
 
 每个存档带 `schemaVersion`。读取时按版本逐级迁移；**如果文件版本比插件新，只读不写**（接口返回"仓库来自更新版本的标卡插件"），避免旧插件把不认识的字段写丢。
@@ -98,12 +100,18 @@ node --test test/index.test.mjs                           # 18 项回归测试
 ### 服务端约定
 
 - 所有 POST 必须带 `x-biaoka-client: 1` 和 `content-type: application/json`，否则 403 / 415。
-- 卡片级乐观锁：`update`/`delete` 带 `baseUpdatedAt`，版本不一致返回 409，前端自动拉最新并提示。
+- `GET/POST /biaoka/api/settings`：服务总开关（`{ enabled: boolean }`）。服务关闭时这是唯一仍可用的接口，其余一律 503；发送前注入和启动补扫同时停止。
+- `POST /biaoka/api/bulk-update`：批量改状态 / 标签 / 上级，`items` 可跨会话；逐张应用，冲突、成环、已删除只进 `skipped`，不中断其它卡。
+- `POST /biaoka/api/bulk-delete`：批量软删除，子卡升到顶层；配合 `restore` 的 `items` 可整批撤销。
+- 卡片级乐观锁：`update`/`delete` 带 `baseUpdatedAt`，版本不一致返回 409，前端自动拉最新并提示；`bulk-update`/`bulk-delete` 的每一项同样可带 `baseUpdatedAt`。
 - `/overview` 响应 ≥2KB 时按 `accept-encoding` 走 gzip；其余接口维持明文。
 - 错误响应只给人话文案（`error`）和错误码（`detail`），fs 路径与堆栈只写宿主 `console.error`。
 
 ## 已知边界
 
+- 批量编辑 / 批量删除一次最多 500 张；全选超过 500 时只选前 500 张，需要先用筛选收窄。
+- 批量设置上级只能选同一会话里的卡片（服务端按 store 校验），跨会话批量改状态/标签不受影响。
+- 服务关闭期间发送的消息不注入卡片原文、不记录引用；重新开启后只对之后发送的消息生效。
 - 历史补扫只统计**已发送**的用户消息；草稿里的引用不算。
 - 引用记录从发送时开始维护；补扫只覆盖本机现有会话档案，外部导入的会话需要重新扫描。
 - 清理的「预计释放」是按 JSON 内容字节差估算的「约」值，实际释放量以落盘后的文件大小为准。

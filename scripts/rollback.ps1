@@ -1,4 +1,4 @@
-# 标卡插件回滚脚本：把运行版恢复到最近一次 install 备份
+﻿# 标卡插件回滚脚本：把运行版恢复到最近一次 install 备份
 # 用法: pwsh -File scripts\rollback.ps1 [-Profile desktop] [-Stamp yyyyMMdd-HHmmss]
 param([string]$ProfileName = 'desktop', [string]$Stamp = '')
 $ErrorActionPreference = 'Stop'
