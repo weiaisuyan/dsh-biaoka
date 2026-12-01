@@ -160,9 +160,19 @@ test('cardTokensIn：半角/全角竖线都识别', () => {
   assert.deepEqual(T.cardTokensIn('看 [[标题|a_abc123]] 和 [[a_def456]] 还有 [[标题｜a_ghi789]]'), ['a_abc123', 'a_def456', 'a_ghi789'])
 })
 
-test('cleanTitle：markdown 清洗与 80 字截断', () => {
+test('recordUsage：引用记录不按 20 条截断，同消息重试不重复', () => {
+  const card = { usages: [] }
+  for (let i = 0; i < 25; i += 1) {
+    assert.equal(T.recordUsage(card, `s${i}`, i + 1, `m${i}`, `会话${i}`, '2026-11-30T10:00:00.000Z'), true)
+  }
+  assert.equal(card.usages.length, 25)
+  assert.equal(T.recordUsage(card, 's0', 2, 'm0', '会话0', '2026-11-30T10:01:00.000Z'), false)
+  assert.equal(card.usages.find(row => row.sessionId === 's0').count, 1)
+})
+
+test('cleanTitle：markdown 清洗与 50 字截断', () => {
   assert.equal(T.cleanTitle('## **你好** 世界'), '你好 世界')
-  assert.equal(T.cleanTitle('长'.repeat(100)).length, 81) // 80 字 + 省略号
+  assert.equal(T.cleanTitle('长'.repeat(100)).length, 50) // 49 字 + 省略号
 })
 
 /* ---------- 导出 ---------- */
