@@ -1,6 +1,6 @@
 {
   "name": "dsh-biaoka",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "标卡：把 DSH 对话标成卡片，串成层级，并在引用时把原文交给模型。",
   "type": "module",
   "main": "lib/index.js",
