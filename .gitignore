@@ -3,3 +3,5 @@
 *.p*.bak
 node_modules/
 *.tmp
+*.tgz
+SHA256SUMS
